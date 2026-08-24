@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ブラウザで完結！オーディオ変換アプリ</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
+    <script src="https://unpkg.com/@ffmpeg/util@0.12.1/dist/umd/index.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+        .loader {
+            border: 3px solid #f3f3f3; border-top: 3px solid #3b82f6; border-radius: 50%;
+            width: 20px; height: 20px; animation: spin 1s linear infinite; display: inline-block; vertical-align: middle;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="text-gray-800 min-h-screen flex items-center justify-center p-4">
+
+    <div class="glass-panel rounded-2xl w-full max-w-2xl p-6 md:p-8">
+        <div class="text-center mb-8">
+            <h1 class="text-3xl font-bold text-gray-900 mb-2"><i class="fa-solid fa-music text-blue-500 mr-2"></i>Web Audio Converter</h1>
+            <p class="text-gray-500 text-sm">サーバーにアップロードせず、お使いのブラウザ内(FFmpeg.wasm)で安全に変換します。</p>
+        </div>
+
+        <div id="setup-warning" class="hidden bg-yellow-50 border-l-4 border-yellow-400 p-4 mb-6 rounded">
+            <div class="flex items-start">
+                <i class="fa-solid fa-triangle-exclamation text-yellow-500 mt-1 mr-3"></i>
+                <p class="text-sm text-yellow-700">
+                    <strong>初期化エラー:</strong> FFmpegの読み込みに失敗しました。<br>
+                    ※ブラウザのセキュリティ制限(Cross-Origin-Isolation)が原因の可能性があります。このHTMLファイルをローカルサーバー（Live Server等）で実行するか、対応したブラウザをご利用ください。
+                </p>
+            </div>
+        </div>
+
+        <div class="mb-6">
+            <label class="block text-sm font-semibold text-gray-700 mb-2">1. 変換する音声ファイルを選択</label>
+            <div class="flex items-center justify-center w-full">
+                <label for="dropzone-file" class="flex flex-col items-center justify-center w-full h-32 border-2 border-blue-300 border-dashed rounded-xl cursor-pointer bg-blue-50 hover:bg-blue-100 transition">
+                    <div class="flex flex-col items-center justify-center pt-5 pb-6">
+                        <i class="fa-solid fa-cloud-arrow-up text-3xl text-blue-500 mb-2"></i>
+                        <p class="mb-2 text-sm text-gray-600"><span class="font-semibold">クリックして選択</span> またはドラッグ＆ドロップ</p>
+                        <p class="text-xs text-gray-500" id="file-name-display">WAV, MP3, AAC, FLAC, OGG などをサポート</p>
+                    </div>
+                    <input id="dropzone-file" type="file" class="hidden" accept="audio/*" />
+                </label>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+            <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-2">フォーマット</label>
+                <select id="codec-select" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 outline-none transition">
+                    <option value="mp3">MP3</option>
+                    <option value="aac" selected>AAC (M4A)</option>
+                    <option value="flac">FLAC</option>
+                    <option value="wav">WAV</option>
+                    <option value="ogg">OGG</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-2">サンプルレート</label>
+                <select id="samplerate-select" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 outline-none transition">
+                    <option value="44100">44100 Hz (CD音質)</option>
+                    <option value="48000" selected>48000 Hz (動画音質)</option>
+                    <option value="96000">96000 Hz (ハイレゾ)</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-2">ビットレート</label>
+                <select id="bitrate-select" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 outline-none transition">
+                    <option value="128k">128 kbps (標準)</option>
+                    <option value="192k" selected>192 kbps (高音質)</option>
+                    <option value="320k">320 kbps (最高音質)</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="text-center mb-6">
+            <button id="convert-btn" disabled class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-full shadow-lg shadow-blue-500/30 transition transform hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none w-full md:w-auto">
+                <span id="btn-text">変換システムを準備中...</span>
+                <span id="btn-loader" class="loader ml-2"></span>
+            </button>
+        </div>
+
+        <div id="progress-container" class="hidden mb-6">
+            <div class="flex justify-between mb-1">
+                <span class="text-sm font-medium text-blue-700">変換進行状況</span>
+                <span class="text-sm font-medium text-blue-700" id="progress-text">0%</span>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-2.5">
+                <div id="progress-bar" class="bg-blue-600 h-2.5 rounded-full" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <div id="log-container" class="bg-gray-900 rounded-lg p-4 h-32 overflow-y-auto text-xs font-mono text-green-400 hidden shadow-inner">
+            <div id="log-content"></div>
+        </div>
+
+        <div id="download-container" class="mt-6 text-center hidden">
+            <p class="text-green-600 font-bold mb-3"><i class="fa-solid fa-circle-check mr-2"></i>変換が完了しました！</p>
+            <a id="download-btn" href="#" class="inline-flex items-center justify-center bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-6 rounded-lg transition shadow-md">
+                <i class="fa-solid fa-download mr-2"></i> ダウンロードする
+            </a>
+        </div>
+    </div>
+
+    <script>
+        const { FFmpeg } = window.FFmpegWASM;
+        const { fetchFile } = window.FFmpegUtil;
+        let ffmpeg = null;
+        let isReady = false;
+        let selectedFile = null;
+
+        // DOM Elements
+        const fileInput = document.getElementById('dropzone-file');
+        const fileNameDisplay = document.getElementById('file-name-display');
+        const convertBtn = document.getElementById('convert-btn');
+        const btnText = document.getElementById('btn-text');
+        const btnLoader = document.getElementById('btn-loader');
+        const codecSelect = document.getElementById('codec-select');
+        const samplerateSelect = document.getElementById('samplerate-select');
+        const bitrateSelect = document.getElementById('bitrate-select');
+        const logContainer = document.getElementById('log-container');
+        const logContent = document.getElementById('log-content');
+        const progressContainer = document.getElementById('progress-container');
+        const progressBar = document.getElementById('progress-bar');
+        const progressText = document.getElementById('progress-text');
+        const downloadContainer = document.getElementById('download-container');
+        const downloadBtn = document.getElementById('download-btn');
+        const setupWarning = document.getElementById('setup-warning');
+
+        // Append log to output
+        function addLog(msg) {
+            logContainer.classList.remove('hidden');
+            const div = document.createElement('div');
+            div.textContent = msg;
+            logContent.appendChild(div);
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        // Initialize FFmpeg
+        async function loadFFmpeg() {
+            try {
+                ffmpeg = new FFmpeg();
+                
+                ffmpeg.on('log', ({ message }) => {
+                    addLog(message);
+                });
+
+                ffmpeg.on('progress', ({ progress }) => {
+                    const percent = Math.round(progress * 100);
+                    progressBar.style.width = `${percent}%`;
+                    progressText.textContent = `${percent}%`;
+                });
+
+                // Load Core via unpkg
+                const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd';
+                await ffmpeg.load({
+                    coreURL: `${baseURL}/ffmpeg-core.js`,
+                    wasmURL: `${baseURL}/ffmpeg-core.wasm`,
+                });
+
+                isReady = true;
+                btnText.textContent = 'ファイルを選択してください';
+                btnLoader.classList.add('hidden');
+                addLog('システムの準備が完了しました。');
+            } catch (error) {
+                console.error(error);
+                btnText.textContent = '初期化エラー';
+                btnLoader.classList.add('hidden');
+                setupWarning.classList.remove('hidden');
+                addLog('エラー: FFmpeg.wasmの読み込みに失敗しました。');
+            }
+        }
+
+        // Initialize on load
+        window.addEventListener('load', loadFFmpeg);
+
+        // File selection handling
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                selectedFile = e.target.files[0];
+                fileNameDisplay.innerHTML = `<span class="font-bold text-blue-600">${selectedFile.name}</span> が選択されました`;
+                if (isReady) {
+                    convertBtn.disabled = false;
+                    btnText.textContent = '変換スタート';
+                }
+            }
+        });
+
+        // Conversion logic
+        convertBtn.addEventListener('click', async () => {
+            if (!selectedFile || !isReady) return;
+
+            // Reset UI
+            convertBtn.disabled = true;
+            btnText.textContent = '変換中...';
+            btnLoader.classList.remove('hidden');
+            progressContainer.classList.remove('hidden');
+            downloadContainer.classList.add('hidden');
+            progressBar.style.width = '0%';
+            progressText.textContent = '0%';
+            logContent.innerHTML = '';
+            
+            const codec = codecSelect.value;
+            const sr = samplerateSelect.value;
+            const br = bitrateSelect.value;
+            
+            // Map settings to FFmpeg arguments
+            const extMap = { 'aac': 'm4a', 'mp3': 'mp3', 'flac': 'flac', 'wav': 'wav', 'ogg': 'ogg' };
+            const codecMap = { 'aac': 'aac', 'mp3': 'libmp3lame', 'flac': 'flac', 'wav': 'pcm_s16le', 'ogg': 'libvorbis' };
+            
+            const outputName = `output_${Date.now()}.${extMap[codec]}`;
+            
+            try {
+                addLog(`ファイルを読み込んでいます: ${selectedFile.name}...`);
+                const fileData = await fetchFile(selectedFile);
+                await ffmpeg.writeFile(selectedFile.name, fileData);
+
+                // Build FFmpeg command arguments
+                const args = [
+                    '-i', selectedFile.name,
+                    '-c:a', codecMap[codec],
+                    '-ar', sr
+                ];
+
+                // Add bitrate if it's a lossy codec
+                if (codec !== 'flac' && codec !== 'wav') {
+                    args.push('-b:a', br);
+                }
+                args.push(outputName);
+
+                addLog(`実行コマンド: ffmpeg ${args.join(' ')}`);
+
+                // Run conversion
+                await ffmpeg.exec(args);
+
+                // Read output
+                addLog('出力ファイルを読み込んでいます...');
+                const data = await ffmpeg.readFile(outputName);
+                
+                // Create download link
+                const blob = new Blob([data.buffer], { type: `audio/${extMap[codec]}` });
+                const url = URL.createObjectURL(blob);
+                
+                downloadBtn.href = url;
+                downloadBtn.download = `converted_${selectedFile.name.split('.')[0]}.${extMap[codec]}`;
+                
+                downloadContainer.classList.remove('hidden');
+                addLog('✅ 変換が完了しました！');
+
+            } catch (error) {
+                console.error(error);
+                addLog(`❌ 変換中にエラーが発生しました: ${error.message}`);
+                alert("変換に失敗しました。ログを確認してください。");
+            } finally {
+                btnText.textContent = '変換スタート';
+                btnLoader.classList.add('hidden');
+                convertBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
